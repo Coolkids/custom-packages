@@ -4,82 +4,71 @@ PKG_NAME:=oxidns
 PKG_VERSION:=1.7.1
 PKG_RELEASE:=1
 
-PKG_LICENSE:=MIT
-PKG_MAINTAINER:=Coolkid
+PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+PKG_SOURCE_URL:=https://codeload.github.com/svenshi/oxidns/tar.gz/v$(PKG_VERSION)?
+PKG_HASH:=85af6c07276a51b945a3201cfd53053078cdb66a521c7fe3de459b7fb005d146
 
-PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
-PKG_SOURCE_URL:=https://github.com/svenshi/oxidns/releases/download/v$(PKG_VERSION)
+PKG_LICENSE:=GPL-3.0-or-later
+PKG_LICENSE_FILES:=LICENSE
+PKG_MAINTAINER:=Sven Shi <isvenshi@gmail.com>
 
-PKG_HASH_X86_64_GLIBC:=24ca4c18781db220901542524279cc9fe8ec3a298a8d7c284c80e6c873a71341
-PKG_HASH_X86_64_MUSL:=6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
-PKG_HASH_AARCH64_GLIBC:=bb18f32821fb6b18541195e3e43e20b162a7fe70a6b49719a7bfb9036b74fd39
-PKG_HASH_AARCH64_MUSL:=2e58721f840c3a4f1b92ed953857f14a65d2e825f8072917c262f7e34e2f21bd
+PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_oxidns-webui
+PKG_BUILD_DEPENDS:=rust/host PACKAGE_oxidns-webui:node/host
+PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-values.mk
-
-PKG_SOURCE:=oxidns-$(RUST_TARGET).tar.gz
-
-ifeq ($(ARCH),x86_64)
-    ifeq ($(CONFIG_USE_GLIBC),y)
-        PKG_SOURCE:=oxidns-x86_64-unknown-linux-gnu.tar.gz
-		PKG_HASH:=$(PKG_HASH_X86_64_GLIBC)
-    else
-        PKG_SOURCE:=oxidns-x86_64-unknown-linux-musl.tar.gz
-		PKG_HASH:=$(PKG_HASH_X86_64_MUSL)
-    endif
-else ifeq ($(ARCH),aarch64)
-    ifeq ($(CONFIG_USE_GLIBC),y)
-        PKG_SOURCE:=oxidns-aarch64-unknown-linux-gnu.tar.gz
-		PKG_HASH:=$(PKG_HASH_AARCH64_GLIBC)
-    else
-        PKG_SOURCE:=oxidns-aarch64-unknown-linux-musl.tar.gz
-		PKG_HASH:=$(PKG_HASH_AARCH64_MUSL)
-    endif
-else
-	PKG_HASH:=dummy
-endif
+include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
 
 define Package/oxidns
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=OxiDNS DNS Proxy
-  URL:=https://github.com/svenshi/oxidns
+  SUBMENU:=IP Addresses and Names
+  TITLE:=OxiDNS - High-performance DNS Engine
+  DESCRIPTION:=A high-performance, programmable DNS engine in Rust with flexible pipeline-based routing
   DEPENDS:=+ca-bundle
+  URL:=https://github.com/svenshi/oxidns
 endef
 
-define Package/oxidns/description
-  High performance DNS proxy written in Rust.
-endef
-
-define Build/Prepare
-	mkdir -p $(PKG_BUILD_DIR)
-	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
-endef
-
-define Build/Compile
+define Package/oxidns-webui
+  $(call Package/oxidns/Default)
+  SECTION:=net
+  CATEGORY:=Network
+  SUBMENU:=IP Addresses and Names
+  TITLE+= oxidns webui
+  DESCRIPTION:=A webui for oxidns server.
+  DEPENDS:=+oxidns
 endef
 
 define Package/oxidns/conffiles
 /etc/oxidns/config.yaml
 endef
 
+define Build/Prepare
+	$(call Build/Prepare/Default)
+	
+ifneq ($(CONFIG_PACKAGE_oxidns-webui),)
+	(cd $(PKG_BUILD_DIR)/webui && \
+		npx -y pnpm install --ignore-scripts && \
+		npx -y pnpm build)
+endif
+endef
+
+define Build/Compile
+	$(call Build/Compile/Cargo,,--features full)
+endef
+
 define Package/oxidns/install
 	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) \
-		$(PKG_BUILD_DIR)/oxidns \
-		$(1)/usr/bin/oxidns
-
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/target/$(RUSTC_TARGET_ARCH)/release/oxidns $(1)/usr/bin/
+	
 	$(INSTALL_DIR) $(1)/etc/oxidns
+	$(INSTALL_CONF) ./files/config.yaml $(1)/etc/oxidns/config.yaml
+endef
 
-	$(INSTALL_CONF) \
-		$(PKG_BUILD_DIR)/config.yaml \
-		$(1)/etc/oxidns/config.yaml
-
-	cp -a \
-		$(PKG_BUILD_DIR)/webui \
-		$(1)/etc/oxidns/
+define Package/oxidns-webui/install
+	$(INSTALL_DIR) $(1)/usr/share/oxidns
+	$(CP) $(PKG_BUILD_DIR)/webui/out $(1)/usr/share/oxidns/webui
 endef
 
 $(eval $(call BuildPackage,oxidns))
-
+$(eval $(call BuildPackage,oxidns-webui))

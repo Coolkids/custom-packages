@@ -1,0 +1,170 @@
+From ebeed089d0933d2e5186b3074ac5b849193c21b0 Mon Sep 17 00:00:00 2001
+From: DefaWong <265703679+DefaWong@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 15:03:17 +0800
+Subject: [PATCH] perf(allocator): use mimalloc as the global allocator
+
+Goal:
+Reduce allocator cost and contention under high-QPS multi-threaded DNS
+workloads, and return freed heap pages to the OS right after a manual
+cache flush.
+
+Changes:
+- Add mimalloc (0.1.52) and libmimalloc-sys (0.1.49, `extended` for
+  mi_collect) on 64-bit non-MSVC targets. 32-bit router cross-targets,
+  Windows MSVC and `hotpath-alloc` profiling builds are unaffected.
+- Install mimalloc::MiMalloc as the binary's #[global_allocator] when
+  `not(feature = "hotpath-alloc")`, running with mimalloc's upstream
+  defaults (THP policy and purge delay included). MIMALLOC_* environment
+  variables still apply.
+- Add infra::system::reclaim_memory() (mi_collect(true) on mimalloc
+  builds, no-op elsewhere) and call it after a manual cache flush.
+  Periodic cache cleanup relies on mimalloc's own purging.
+
+Expected effect:
+Single-socket closed-loop throughput +51% on glibc and +75% on musl at
+lower CPU per query. With the default THP policy on hosts where THP is in
+`madvise` mode, idle RSS rises by about 60 MiB (mostly huge pages) and
+steady-state RSS under cache churn by about 25%.
+---
+ Cargo.lock                       | 27 +++++++++++++++++++++++++++
+ Cargo.toml                       |  4 ++++
+ src/infra/system.rs              | 18 ++++++++++++++++++
+ src/main.rs                      |  8 ++++++++
+ src/plugin/executor/cache/api.rs |  1 +
+ 5 files changed, 58 insertions(+)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 05dbd5137..9ac0f2188 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -518,6 +518,12 @@ dependencies = [
+  "cmov",
+ ]
+ 
++[[package]]
++name = "cty"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
++
+ [[package]]
+ name = "darling"
+ version = "0.23.0"
+@@ -1437,6 +1443,16 @@ version = "0.2.16"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+ 
++[[package]]
++name = "libmimalloc-sys"
++version = "0.1.49"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
++dependencies = [
++ "cc",
++ "cty",
++]
++
+ [[package]]
+ name = "libredox"
+ version = "0.1.25"
+@@ -1554,6 +1570,15 @@ dependencies = [
+  "tokio-rustls",
+ ]
+ 
++[[package]]
++name = "mimalloc"
++version = "0.1.52"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
++dependencies = [
++ "libmimalloc-sys",
++]
++
+ [[package]]
+ name = "miniz_oxide"
+ version = "0.9.1"
+@@ -1695,7 +1720,9 @@ dependencies = [
+  "jiff",
+  "lazy_static",
+  "libc",
++ "libmimalloc-sys",
+  "mikrotik-rs",
++ "mimalloc",
+  "oxidns-macros",
+  "oxidns-proto",
+  "oxidns-ripset",
+diff --git a/Cargo.toml b/Cargo.toml
+index 84cdc4dc2..93af7acbf 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -129,6 +129,10 @@ zoneparser = { package = "oxidns-zoneparser", version = "0.1", path = "crates/zo
+ # Service management
+ service-manager = "0.11"
+ 
++[target.'cfg(all(not(target_env = "msvc"), target_pointer_width = "64"))'.dependencies]
++libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
++mimalloc = "0.1.52"
++
+ [target.'cfg(target_os = "linux")'.dependencies]
+ ripset = { package = "oxidns-ripset", version = "0.1", path = "crates/ripset", optional = true }
+ 
+diff --git a/src/infra/system.rs b/src/infra/system.rs
+index 3fe97805f..f8709c930 100644
+--- a/src/infra/system.rs
++++ b/src/infra/system.rs
+@@ -27,6 +27,24 @@ pub fn unix_timestamp() -> u64 {
+     AppClock::now_timestamp()
+ }
+ 
++/// Ask the global allocator to return freed heap pages to the OS right away.
++///
++/// Called after a manual cache flush. Periodic cleanup relies on the
++/// allocator's own purging instead.
++#[inline]
++pub fn reclaim_memory() {
++    #[cfg(all(
++        not(target_env = "msvc"),
++        target_pointer_width = "64",
++        not(feature = "hotpath-alloc")
++    ))]
++    // SAFETY: `mi_collect(true)` is thread-safe; it collects the calling
++    // thread's heap and purges freed arena pages back to the operating system.
++    unsafe {
++        libmimalloc_sys::mi_collect(true);
++    }
++}
++
+ /// Resolve the system timezone, including OpenWrt's POSIX `/etc/TZ` file.
+ ///
+ /// An explicit `TZ` environment variable and the platform's native timezone
+diff --git a/src/main.rs b/src/main.rs
+index 9f06f9c1a..b1431926b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -9,6 +9,14 @@
+ use oxidns::cli;
+ use oxidns::infra::error::Result;
+ 
++#[cfg(all(
++    not(target_env = "msvc"),
++    target_pointer_width = "64",
++    not(feature = "hotpath-alloc")
++))]
++#[global_allocator]
++static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
++
+ fn main() -> Result<()> {
+     #[cfg(windows)]
+     if oxidns::infra::service::try_dispatch_windows_service()? {
+diff --git a/src/plugin/executor/cache/api.rs b/src/plugin/executor/cache/api.rs
+index d365e70c4..0d5792eee 100644
+--- a/src/plugin/executor/cache/api.rs
++++ b/src/plugin/executor/cache/api.rs
+@@ -76,6 +76,7 @@ impl ApiHandler for CacheFlushHandler {
+     async fn handle(&self, _request: Request<Bytes>) -> crate::api::ApiResponse {
+         let cleared_entries = self.cache_map.len();
+         self.cache_map.clear();
++        crate::infra::system::reclaim_memory();
+         info!("cache flushed, cleared entries {}", cleared_entries);
+         json_ok(
+             StatusCode::OK,

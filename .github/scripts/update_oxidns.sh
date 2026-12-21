@@ -31,6 +31,8 @@ fi
 
 TMPDIR=$(mktemp -d)
 
+rm -rf oxidns/patches
+
 wget -q \
     "https://codeload.github.com/svenshi/oxidns/tar.gz/v${LATEST}" \
     -O "$TMPDIR/code.tar.gz"
@@ -43,6 +45,10 @@ sed -i \
 
 sed -i \
     "s/^PKG_HASH:=.*/PKG_HASH:=${PKG_HASH}/" \
+    "$MAKEFILE"
+    
+sed -i \
+    "s/^PKG_RELEASE:=.*/PKG_RELEASE:=1/" \
     "$MAKEFILE"
 
 echo "OxiDNS updated to ${LATEST}"

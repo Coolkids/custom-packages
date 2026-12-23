@@ -27,7 +27,7 @@ define Package/oxidns
   SUBMENU:=IP Addresses and Names
   TITLE:=OxiDNS - High-performance DNS Engine
   DESCRIPTION:=A high-performance, programmable DNS engine in Rust with flexible pipeline-based routing
-  DEPENDS:=+ca-bundle $$(RUST_ARCH_DEPENDS)
+  DEPENDS:=+ca-bundle
   URL:=https://github.com/svenshi/oxidns
 endef
 

@@ -13,18 +13,13 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Sven Shi <isvenshi@gmail.com>
 
 PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_oxidns-webui
-PKG_BUILD_DEPENDS:=PACKAGE_oxidns-webui:node/host
+PKG_BUILD_DEPENDS:=rust/host PACKAGE_oxidns-webui:node/host
 PKG_BUILD_PARALLEL:=1
 
-ifneq ($(wildcard $(INCLUDE_DIR)/rust-package.mk),)
-  RUST_MK_DIR:=$(INCLUDE_DIR)
-else
-  RUST_MK_DIR:=$(TOPDIR)/feeds/packages/lang/rust
-  PKG_BUILD_DEPENDS+=rust/host
-endif
-
 include $(INCLUDE_DIR)/package.mk
-include $(RUST_MK_DIR)/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
+
+CARGO_PKG_ARGS:=
 
 define Package/oxidns
   SECTION:=net
@@ -32,7 +27,7 @@ define Package/oxidns
   SUBMENU:=IP Addresses and Names
   TITLE:=OxiDNS - High-performance DNS Engine
   DESCRIPTION:=A high-performance, programmable DNS engine in Rust with flexible pipeline-based routing
-  DEPENDS:=+ca-bundle
+  DEPENDS:=+ca-bundle $$(RUST_ARCH_DEPENDS)
   URL:=https://github.com/svenshi/oxidns
 endef
 

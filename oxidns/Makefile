@@ -13,11 +13,18 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Sven Shi <isvenshi@gmail.com>
 
 PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_oxidns-webui
-PKG_BUILD_DEPENDS:=rust/host PACKAGE_oxidns-webui:node/host
+PKG_BUILD_DEPENDS:=PACKAGE_oxidns-webui:node/host
 PKG_BUILD_PARALLEL:=1
 
+ifneq ($(wildcard $(INCLUDE_DIR)/rust-package.mk),)
+  RUST_MK_DIR:=$(INCLUDE_DIR)
+else
+  RUST_MK_DIR:=$(TOPDIR)/feeds/packages/lang/rust
+  PKG_BUILD_DEPENDS+=rust/host
+endif
+
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+include $(RUST_MK_DIR)/rust-package.mk
 
 define Package/oxidns
   SECTION:=net

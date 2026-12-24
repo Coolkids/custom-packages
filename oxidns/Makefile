@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=oxidns
 PKG_VERSION:=1.7.1
-PKG_RELEASE:=4
+PKG_RELEASE:=6
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/svenshi/oxidns/tar.gz/v$(PKG_VERSION)?
@@ -13,13 +13,17 @@ PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Sven Shi <isvenshi@gmail.com>
 
 PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_oxidns-webui
-PKG_BUILD_DEPENDS:=rust/host PACKAGE_oxidns-webui:node/host
+PKG_BUILD_DEPENDS:=PACKAGE_oxidns-webui:node/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/rust-package.mk
 
-CARGO_PKG_ARGS:=
+CARGO_PKG_ARGS:=--locked
+CARGO_PKG_VARS+= \
+	CFLAGS="$(TARGET_CFLAGS) -DMI_OVERRIDE=0 -DMI_MALLOC_OVERRIDE=0" \
+	BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(TOOLCHAIN_ROOT_DIR)"
+RUST_PKG_FEATURES:=full
 
 define Package/oxidns
   SECTION:=net
@@ -53,10 +57,6 @@ ifneq ($(CONFIG_PACKAGE_oxidns-webui),)
 		npx -y pnpm install --ignore-scripts && \
 		npx -y pnpm build)
 endif
-endef
-
-define Build/Compile
-	$(call Build/Compile/Cargo,,--features full)
 endef
 
 define Package/oxidns/install

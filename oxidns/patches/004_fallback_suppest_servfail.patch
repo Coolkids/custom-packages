@@ -1,0 +1,39 @@
+From 30148b7fc364d39c6543c755ae4b4bd48bda6044 Mon Sep 17 00:00:00 2001
+From: Coolkid <s196774065@gmail.com>
+Date: Wed, 23 Dec 2026 16:11:37 +0800
+Subject: [PATCH] Update fallback.rs
+
+---
+ src/plugin/executor/fallback.rs | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/src/plugin/executor/fallback.rs b/src/plugin/executor/fallback.rs
+index a9625d34..53c5101f 100644
+--- a/src/plugin/executor/fallback.rs
++++ b/src/plugin/executor/fallback.rs
+@@ -379,11 +379,23 @@ async fn run_executor(
+     match executor.execute_with_next(&mut context, None).await {
+         Ok(step) => {
+             let has_response = context.response().is_some();
++            // SERVFAIL from the primary is a failed upstream result, not a
++            // usable response. Treat it like an executor error so the
++            // secondary path starts immediately. A secondary SERVFAIL is
++            // still returned as-is to avoid recursive fallback behavior.
++            let primary_servfail = source == "primary"
++                && context
++                    .response()
++                    .is_some_and(|response| response.rcode() == crate::proto::Rcode::ServFail);
++            let accepted_response = has_response && !primary_servfail;
++
+             Outcome {
+-                context: if has_response { Some(context) } else { None },
++                context: if accepted_response { Some(context) } else { None },
+                 source,
+                 no_response: !has_response,
+-                error: if has_response {
++                error: if primary_servfail {
++                    Some("executor returned SERVFAIL".to_string())
++                } else if has_response {
+                     None
+                 } else {
+                     Some(format!("executor returned {:?} without response", step))
